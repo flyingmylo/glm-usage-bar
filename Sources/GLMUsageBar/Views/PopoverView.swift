@@ -15,7 +15,7 @@ struct PopoverView: View {
         }
         .frame(width: 280)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.white)
+        .background(Color(NSColor.windowBackgroundColor))
         .task {
             if vm.isConfigured { await vm.loadData() }
         }
@@ -241,7 +241,7 @@ struct PopoverView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.red.opacity(0.06))
+        .background(Color.red.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
@@ -400,7 +400,7 @@ struct PopoverView: View {
             content()
         }
         .padding(10)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
