@@ -47,7 +47,7 @@ class UsageViewModel: ObservableObject {
         guard let pct = tokenPercentage else { return .labelColor }
         if pct > 80 { return NSColor(red: 0.72, green: 0.38, blue: 0.38, alpha: 1.0) }
         if pct > 50 { return NSColor(red: 0.72, green: 0.55, blue: 0.30, alpha: 1.0) }
-        return NSColor(red: 0.38, green: 0.62, blue: 0.42, alpha: 1.0)
+        return NSColor.white
     }
 
     // MARK: - Init

@@ -54,7 +54,11 @@ struct GLMUsageBarApp: App {
 
         let img = NSImage(size: NSSize(width: ceil(textSize.width + 4), height: ceil(textSize.height)))
         img.addRepresentation(rep)
-        img.isTemplate = false
+        // Template image: the system auto-tints it to the correct contrast color
+        // on every display's menu bar (white on dark bar, black on light bar),
+        // exactly like the built-in status icons. The rendered color/alpha is
+        // used only for the glyph shape; hue is ignored.
+        img.isTemplate = true
         return img
     }
 }
