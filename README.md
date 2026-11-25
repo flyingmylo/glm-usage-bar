@@ -31,9 +31,14 @@ cd glm-usage-bar
 # 构建并打包为 .app
 bash build.sh
 
+# 或：打包后安装到 /Applications（会退出正在运行的 App 并从新位置重新启动）
+bash build.sh --install
+
 # 运行
 open GLMUsageBar.app
 ```
+
+应用图标源文件是 `Resources/AppIcon.svg`；改了图形或配色后运行 `python3 scripts/make-icon.py` 重新生成 `Resources/AppIcon.icns`（用本机 Chrome 无头渲染，无需额外依赖）。
 
 ## 使用
 

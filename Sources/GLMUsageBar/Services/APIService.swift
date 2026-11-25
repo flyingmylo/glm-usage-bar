@@ -5,6 +5,8 @@ enum APIError: LocalizedError {
     case noData
     case httpError(Int)
     case apiError(String)
+    /// 接口鉴权失败（业务码 1000/1001/1003/1005）：Key 无效或已过期
+    case authFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -12,7 +14,21 @@ enum APIError: LocalizedError {
         case .noData: return "无数据返回"
         case .httpError(let code): return "HTTP \(code)"
         case .apiError(let msg): return msg
+        case .authFailed(let msg): return "\(msg)\n请在「设置」中检查或更新 API Key。"
         }
+    }
+
+    /// 监控接口鉴权失败等业务错误时 HTTP 仍为 200，只在响应体的 code 中体现，
+    /// 所以拿到 HTTP 200 之后还必须检查业务码。code 为 200 时返回 nil。
+    static func fromEnvelope(code: Int, message: String?) -> APIError? {
+        guard code != 200 else { return nil }
+        let msg = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 官方错误码表中对应 HTTP 401 的业务码
+        let authCodes: Set<Int> = [1000, 1001, 1003, 1005]
+        if authCodes.contains(code) {
+            return .authFailed(msg.isEmpty ? "身份验证失败。" : msg)
+        }
+        return .apiError(msg.isEmpty ? "接口返回错误（code \(code)）" : msg)
     }
 }
 
@@ -21,8 +37,6 @@ struct APIResponse<T: Decodable>: Decodable {
     let code: Int?
     let msg: String?
     let data: T?
-
-    var isOK: Bool { code == 200 }
 }
 
 struct APIService {
@@ -53,20 +67,29 @@ struct APIService {
 
     func fetchQuotaLimit() async throws -> QuotaLimitData {
         let (rawData, rawStr) = try await makeRequest(path: "/api/monitor/usage/quota/limit")
+        let decoder = JSONDecoder()
 
-        if let decoded = try? JSONDecoder().decode(APIResponse<QuotaLimitData>.self, from: rawData),
-           decoded.isOK, let d = decoded.data {
+        if let decoded = try? decoder.decode(APIResponse<QuotaLimitData>.self, from: rawData),
+           let code = decoded.code {
+            // 带信封的标准响应。鉴权失败时 HTTP 仍为 200，只在 code 里体现，必须在这里抛出
+            if let failure = APIError.fromEnvelope(code: code, message: decoded.msg) { throw failure }
+            guard let d = decoded.data else { throw APIError.noData }
             return d
         }
-        if let decoded = try? JSONDecoder().decode(QuotaLimitData.self, from: rawData) {
-            return decoded
+        // 兼容不带信封、直接返回数据对象的响应。
+        // 注意：错误信封里没有 level/limits，而 QuotaLimitData 的字段全是 Optional，裸解会得到全 nil 而不报错，
+        // 所以这里要排除全 nil 的结果，否则鉴权失败会被静默吞掉、界面只剩空卡片。
+        if let d = try? decoder.decode(QuotaLimitData.self, from: rawData),
+           d.level != nil || d.limits != nil {
+            return d
         }
 
         throw APIError.apiError("quota 解析失败\n原始: \(String(rawStr.prefix(2000)))")
     }
 
     // MARK: - 模型使用量
-    // data 内部结构不确定，用通用 JSON 解析自动找数值数组求和
+    // data.totalUsage.totalTokensUsage 是接口给出的 token 总计；旧做法把 data 下所有数值数组求和，
+    // 会把 modelCallCount（调用次数）也加进去。只在没有总计字段时，才对名字含 token 的数组求和兜底。
 
     func fetchModelUsage(startTime: Date, endTime: Date) async throws -> Double {
         let fmt = DateFormatter()
@@ -79,23 +102,28 @@ struct APIService {
             throw APIError.apiError("usage 解析失败\n原始: \(String(rawStr.prefix(2000)))")
         }
 
+        // 与 quota 接口一致：鉴权失败时 HTTP 为 200，只在业务码里体现
+        if let code = (json["code"] as? NSNumber)?.intValue,
+           let failure = APIError.fromEnvelope(code: code, message: json["msg"] as? String) {
+            throw failure
+        }
+
         // 提取 data 字段
         let dataObj = (json["data"] as? [String: Any]) ?? json
 
-        // 遍历 data 内所有字段，找到数值数组并求和
+        if let total = ((dataObj["totalUsage"] as? [String: Any])?["totalTokensUsage"] as? NSNumber)?.doubleValue {
+            return total
+        }
+
         var total: Double = 0
-        for (_, value) in dataObj {
-            if let numArr = value as? [Double] {
-                total += numArr.reduce(0, +)
-            } else if let numArr = value as? [Int] {
-                total += Double(numArr.reduce(0, +))
-            } else if let numArr = value as? [Any] {
-                // 尝试将每个元素转为 Double
-                for item in numArr {
-                    if let d = item as? Double { total += d }
-                    else if let i = item as? Int { total += Double(i) }
-                }
-            }
+        var found = false
+        for (key, value) in dataObj where key.lowercased().contains("token") {
+            guard let nums = (value as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }) else { continue }
+            found = true
+            total += nums.reduce(0, +)
+        }
+        guard found else {
+            throw APIError.apiError("usage 解析失败\n原始: \(String(rawStr.prefix(2000)))")
         }
 
         return total
